@@ -1,0 +1,75 @@
+# Environment variables and secrets
+.env
+.env.local
+.env.*.local
+*.env
+env/
+
+# API Keys and credentials
+*_key.txt
+*_secret.txt
+credentials.json
+secrets.json
+config.secret.json
+*.key
+*.pem
+
+# LaunchDarkly configuration
+.launchdarkly/
+ld-config.json
+launchdarkly.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+logs/
+
+# Test outputs
+test_*.txt
+metrics_output/
+
+# Temporary files
+*.tmp
+temp/
+tmp/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Coverage reports
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
