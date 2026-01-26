@@ -5,7 +5,6 @@ Supports user context-based provider and model selection
 """
 
 import os
-import logging
 from typing import Dict, List, Any, Tuple, Optional
 from abc import ABC, abstractmethod
 import dotenv
@@ -21,19 +20,6 @@ from ldai.models import AICompletionConfig, ModelConfig, LDMessage, ProviderConf
 import anthropic
 import openai
 import google.genai as genai
-
-# Set up logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-# Suppress HTTP request logs from libraries
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
-logging.getLogger("openai").setLevel(logging.WARNING)
-logging.getLogger("anthropic").setLevel(logging.WARNING)
 
 # Load environment variables
 dotenv.load_dotenv()
@@ -57,15 +43,13 @@ class LaunchDarklyAIClient:
                 self.ai_client = LDAIClient(self.ld_client)
                 # Check if client initialized successfully
                 if not self.ld_client.is_initialized():
-                    logger.info("LaunchDarkly client not initialized, will use fallback configuration")
                     self.ld_client = None
                     self.ai_client = None
             except Exception as e:
-                logger.info(f"LaunchDarkly initialization skipped: {e}")
                 self.ld_client = None
                 self.ai_client = None
         else:
-            logger.info("No valid LaunchDarkly SDK key provided, using fallback configuration")
+            pass
 
     def get_ai_config(self, user_context: Context, variables: Dict[str, Any] = None) -> AICompletionConfig:
         """Get AI configuration for a specific user context"""
@@ -98,7 +82,7 @@ class LaunchDarklyAIClient:
             provider_name = "google"
             model_name = "gemini-2.5-flash-lite"
         else:
-            logger.warning("No AI provider API keys found for fallback configuration")
+            pass
 
         return AICompletionConfig(
             key=self.agent_config_key,
@@ -287,9 +271,9 @@ def run_chatbot():
         ai_registry = AIProviderRegistry()
 
         available = ai_registry.get_available_providers()
-        logger.info(f"✓ Clients initialized. Available providers: {', '.join(available)}")
+        print(f"✓ Clients initialized. Available providers: {', '.join(available)}")
     except Exception as e:
-        logger.error(f"Failed to initialize clients: {e}")
+        print(f"Failed to initialize clients: {e}")
         return
 
     # Create user context
@@ -300,7 +284,7 @@ def run_chatbot():
 
     # Get initial config to show provider/model
     config = ld_ai_client.get_ai_config(user_context)
-    logger.info(f"✓ Using {config.provider.name} with model {config.model.name}")
+    print(f"✓ Using {config.provider.name} with model {config.model.name}\n")
 
     conversation_history = []
 
@@ -355,7 +339,6 @@ def run_chatbot():
             print("\n\nInterrupted. Goodbye!")
             break
         except Exception as e:
-            logger.error(f"Error in chat loop: {e}")
             print(f"\nError: {e}")
 
             # Provide helpful guidance for common errors
@@ -388,9 +371,9 @@ def run_chatbot_with_persona(persona: str = "business"):
         ai_registry = AIProviderRegistry()
 
         available = ai_registry.get_available_providers()
-        logger.info(f"✓ Clients initialized. Available providers: {', '.join(available)}")
+        print(f"✓ Clients initialized. Available providers: {', '.join(available)}")
     except Exception as e:
-        logger.error(f"Failed to initialize clients: {e}")
+        print(f"Failed to initialize clients: {e}")
         return False
 
     # Create user context with persona attribute
@@ -459,7 +442,6 @@ def run_chatbot_with_persona(persona: str = "business"):
             print("\n\n👋 Goodbye!\n")
             break
         except Exception as e:
-            logger.error(f"Error in chat loop: {e}")
             print(f"\n❌ Error: {e}\n")
 
     return False
@@ -514,15 +496,15 @@ if __name__ == "__main__":
     config_key = os.getenv("LAUNCHDARKLY_AGENT_CONFIG_KEY", "default-config")
 
     if not sdk_key or sdk_key == "your-launchdarkly-sdk-key":
-        logger.info("No LaunchDarkly SDK key found - using fallback configuration")
-        logger.info("To use LaunchDarkly features, add LD_SDK_KEY to your .env file")
+        print("No LaunchDarkly SDK key found - using fallback configuration")
+        print("To use LaunchDarkly features, add LD_SDK_KEY to your .env file")
 
     # Check for at least one AI provider key
     provider_keys = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
     if not any(os.getenv(key) for key in provider_keys):
-        logger.error("No AI provider API keys found. Please add at least one:")
+        print("No AI provider API keys found. Please add at least one:")
         for key in provider_keys:
-            logger.error(f"  - {key}")
+            print(f"  - {key}")
         exit(1)
 
     # Check if persona mode is requested

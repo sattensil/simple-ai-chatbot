@@ -1,0 +1,214 @@
+--- simple_chatbot_with_targeting.py	2026-01-20 13:38:52
++++ simple_chatbot_with_targeting_and_tracking.py	2026-01-20 13:39:53
+@@ -1,11 +1,12 @@
+ """
+-Simple AI Chatbot with LaunchDarkly Targeting
+-Dynamic configuration and feature flagging
+-Supports user context-based provider and model selection
++Simple AI Chatbot with LaunchDarkly AI Config
++Complete LaunchDarkly integration with targeting and metrics
++Tracks token usage, response times, and success rates
+ """
+ 
+ import os
+ import logging
++import time
+ from typing import Dict, List, Any, Tuple, Optional
+ from abc import ABC, abstractmethod
+ import dotenv
+@@ -128,7 +129,7 @@
+         pass
+ 
+     @abstractmethod
+-    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict) -> str:
++    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict, tracker=None) -> str:
+         """Send message to the AI provider"""
+         pass
+ 
+@@ -152,20 +153,44 @@
+     def _initialize_client(self):
+         return anthropic.Anthropic(api_key=self.api_key)
+ 
+-    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict) -> str:
++    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict, tracker=None) -> str:
+         if not self.client:
+             raise ValueError("Anthropic API key not configured")
+ 
+         extracted_params = self.extract_params(params)
+ 
+-        response = self.client.messages.create(
+-            model=model,
+-            max_tokens=extracted_params["max_tokens"],
+-            temperature=extracted_params["temperature"],
+-            system=system_prompt,
+-            messages=messages
+-        )
++        if tracker:
++            # Track API call duration and response metrics
++            response = tracker.track_duration_of(
++                lambda: self.client.messages.create(
++                    model=model,
++                    max_tokens=extracted_params["max_tokens"],
++                    temperature=extracted_params["temperature"],
++                    system=system_prompt,
++                    messages=messages
++                )
++            )
+ 
++            # Track token usage if available
++            if hasattr(response, 'usage'):
++                from ldai.tracker import TokenUsage
++                token_usage = TokenUsage(
++                    input=response.usage.input_tokens,
++                    output=response.usage.output_tokens,
++                    total=response.usage.input_tokens + response.usage.output_tokens
++                )
++                tracker.track_tokens(token_usage)
++
++            tracker.track_success()
++        else:
++            response = self.client.messages.create(
++                model=model,
++                max_tokens=extracted_params["max_tokens"],
++                temperature=extracted_params["temperature"],
++                system=system_prompt,
++                messages=messages
++            )
++
+         return response.content[0].text
+ 
+ 
+@@ -175,18 +200,28 @@
+     def _initialize_client(self):
+         return openai.OpenAI(api_key=self.api_key)
+ 
+-    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict) -> str:
++    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict, tracker=None) -> str:
+         if not self.client:
+             raise ValueError("OpenAI API key not configured")
+ 
+         formatted_messages = self.format_messages(messages, system_prompt)
+         extracted_params = self.extract_params(params)
+ 
+-        response = self.client.chat.completions.create(
+-            model=model,
+-            messages=formatted_messages,
+-            **extracted_params
+-        )
++        if tracker:
++            # Use built-in OpenAI metrics tracking
++            response = tracker.track_openai_metrics(
++                lambda: self.client.chat.completions.create(
++                    model=model,
++                    messages=formatted_messages,
++                    **extracted_params
++                )
++            )
++        else:
++            response = self.client.chat.completions.create(
++                model=model,
++                messages=formatted_messages,
++                **extracted_params
++            )
+ 
+         return response.choices[0].message.content
+ 
+@@ -202,7 +237,7 @@
+             os.environ['GEMINI_API_KEY'] = self.api_key
+         return genai.Client()
+ 
+-    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict) -> str:
++    def send_message(self, model: str, messages: List[Dict], system_prompt: str, params: Dict, tracker=None) -> str:
+         if not self.client:
+             raise ValueError("Google API key not configured")
+ 
+@@ -221,6 +256,9 @@
+             contents.append(f"{role}: {msg['content']}")
+ 
+         full_prompt = "\n".join(contents)
++
++        # Manual metrics tracking for Google Gemini
++        start_time = time.time()
+ 
+         # Use the new client API
+         response = self.client.models.generate_content(
+@@ -232,6 +270,13 @@
+             }
+         )
+ 
++        duration = time.time() - start_time
++
++        if tracker:
++            # Track duration and success
++            tracker.track_duration(duration)
++            tracker.track_success()
++
+         return response.text
+ 
+ 
+@@ -246,7 +291,7 @@
+         }
+ 
+     def send_message(self, provider: str, model_id: str, messages: List[Dict],
+-                     system_prompt: str, parameters: Dict) -> str:
++                     system_prompt: str, parameters: Dict, tracker=None) -> str:
+         """Route message to appropriate provider"""
+         provider_name = provider.lower()
+ 
+@@ -254,7 +299,7 @@
+             raise ValueError(f"Unsupported provider: {provider}")
+ 
+         provider_instance = self.providers[provider_name]
+-        return provider_instance.send_message(model_id, messages, system_prompt, parameters)
++        return provider_instance.send_message(model_id, messages, system_prompt, parameters, tracker)
+ 
+     def get_available_providers(self) -> List[str]:
+         """Get list of configured providers"""
+@@ -271,9 +316,9 @@
+ 
+ 
+ def run_chatbot():
+-    """Main chatbot loop"""
++    """Main chatbot loop with full tracking"""
+     print("=" * 70)
+-    print("  Simple AI Chatbot with LaunchDarkly Targeting")
++    print("  Simple AI Chatbot with LaunchDarkly AI Config")
+     print("=" * 70)
+     print("\nSupporting: Anthropic Claude, OpenAI GPT, Google Gemini")
+     print("Type 'exit' or 'quit' to end the conversation\n")
+@@ -323,6 +368,7 @@
+             provider = config.provider.name
+             model_id = config.model.name
+             system_prompt = config.messages[0].content if config.messages else "You are a helpful assistant."
++            tracker = config.tracker if hasattr(config, 'tracker') else None
+ 
+ 
+             # Get model parameters
+@@ -343,7 +389,8 @@
+                 model_id=model_id,
+                 messages=conversation_history,
+                 system_prompt=system_prompt,
+-                parameters=parameters
++                parameters=parameters,
++                tracker=tracker
+             )
+ 
+             print(response)
+@@ -427,6 +474,7 @@
+             provider = config.provider.name
+             model_id = config.model.name
+             system_prompt = config.messages[0].content if config.messages else "You are a helpful assistant."
++            tracker = config.tracker if hasattr(config, 'tracker') else None
+ 
+ 
+             # Get model parameters
+@@ -447,7 +495,8 @@
+                 model_id=model_id,
+                 messages=conversation_history,
+                 system_prompt=system_prompt,
+-                parameters=parameters
++                parameters=parameters,
++                tracker=tracker
+             )
+ 
+             print(response + "\n")

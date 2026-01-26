@@ -5,7 +5,6 @@ Direct API integration with automatic provider selection
 """
 
 import os
-import logging
 from typing import Dict, List, Optional
 from abc import ABC, abstractmethod
 import dotenv
@@ -14,19 +13,6 @@ import dotenv
 import anthropic
 import openai
 import google.genai as genai
-
-# Set up logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-# Suppress HTTP request logs from libraries
-logging.getLogger("httpx").setLevel(logging.WARNING)
-logging.getLogger("httpcore").setLevel(logging.WARNING)
-logging.getLogger("openai").setLevel(logging.WARNING)
-logging.getLogger("anthropic").setLevel(logging.WARNING)
 
 # Load environment variables
 dotenv.load_dotenv()
@@ -203,16 +189,16 @@ def run_chatbot():
         available = ai_registry.get_available_providers()
 
         if not available:
-            logger.error("No AI provider API keys found. Please configure at least one provider.")
+            print("No AI provider API keys found. Please configure at least one provider.")
             return
 
         # Get default provider
         provider, model_id = ai_registry.get_default_provider()
-        logger.info(f"✓ Using {provider} with model {model_id}")
-        logger.info(f"Available providers: {', '.join(available)}")
+        print(f"✓ Using {provider} with model {model_id}")
+        print(f"Available providers: {', '.join(available)}\n")
 
     except Exception as e:
-        logger.error(f"Failed to initialize AI providers: {e}")
+        print(f"Failed to initialize AI providers: {e}")
         return
 
     # Default system prompt
@@ -261,7 +247,6 @@ def run_chatbot():
             print("\n\nInterrupted. Goodbye!")
             break
         except Exception as e:
-            logger.error(f"Error in chat loop: {e}")
             print(f"\nError: {e}")
 
             # Provide helpful guidance for common errors
@@ -278,9 +263,9 @@ if __name__ == "__main__":
     # Check for at least one AI provider key
     provider_keys = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
     if not any(os.getenv(key) for key in provider_keys):
-        logger.error("No AI provider API keys found. Please add at least one:")
+        print("No AI provider API keys found. Please add at least one:")
         for key in provider_keys:
-            logger.error(f"  - {key}")
+            print(f"  - {key}")
         exit(1)
 
     # Run the chatbot

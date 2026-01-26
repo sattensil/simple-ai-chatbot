@@ -1,0 +1,380 @@
+--- simple_chatbot.py	2026-01-25 17:36:01
++++ simple_chatbot_with_targeting.py	2026-01-25 17:37:30
+@@ -1,14 +1,21 @@
+ """
+-Simple AI Chatbot
+-Multi-provider support: Anthropic, OpenAI, and Google
+-Direct API integration with automatic provider selection
++Simple AI Chatbot with LaunchDarkly Targeting
++Dynamic configuration and feature flagging
++Supports user context-based provider and model selection
+ """
+ 
+ import os
+-from typing import Dict, List, Optional
++from typing import Dict, List, Any, Tuple, Optional
+ from abc import ABC, abstractmethod
+ import dotenv
+ 
++# LaunchDarkly imports
++import ldclient
++from ldclient import Context
++from ldclient.config import Config
++from ldai.client import LDAIClient
++from ldai.models import AICompletionConfig, ModelConfig, LDMessage, ProviderConfig
++
+ # AI Provider imports
+ import anthropic
+ import openai
+@@ -18,6 +25,80 @@
+ dotenv.load_dotenv()
+ 
+ 
++class LaunchDarklyAIClient:
++    """Manages LaunchDarkly AI configuration"""
++
++    def __init__(self, sdk_key: str, agent_config_key: str):
++        """Initialize LaunchDarkly client"""
++        self.sdk_key = sdk_key
++        self.agent_config_key = agent_config_key
++        self.ld_client = None
++        self.ai_client = None
++
++        # Only initialize if we have a valid SDK key
++        if sdk_key and sdk_key != "your-launchdarkly-sdk-key" and not sdk_key.startswith("your-"):
++            try:
++                ldclient.set_config(Config(sdk_key))
++                self.ld_client = ldclient.get()
++                self.ai_client = LDAIClient(self.ld_client)
++                # Check if client initialized successfully
++                if not self.ld_client.is_initialized():
++                    self.ld_client = None
++                    self.ai_client = None
++            except Exception as e:
++                self.ld_client = None
++                self.ai_client = None
++        else:
++            pass
++
++    def get_ai_config(self, user_context: Context, variables: Dict[str, Any] = None) -> AICompletionConfig:
++        """Get AI configuration for a specific user context"""
++        fallback_config = self._get_fallback_config()
++
++        if not self.ai_client:
++            return fallback_config
++
++        config = self.ai_client.completion_config(
++            self.agent_config_key,
++            user_context,
++            fallback_config,
++            variables or {}
++        )
++        return config
++
++    def _get_fallback_config(self) -> AICompletionConfig:
++        """Fallback configuration when LaunchDarkly is unavailable"""
++        # Detect which provider is available
++        provider_name = "anthropic"  # default
++        model_name = "claude-3-haiku-20240307"
++
++        if os.getenv("ANTHROPIC_API_KEY"):
++            provider_name = "anthropic"
++            model_name = "claude-3.5-haiku-20241022"
++        elif os.getenv("OPENAI_API_KEY"):
++            provider_name = "openai"
++            model_name = "chatgpt-4o-latest"
++        elif os.getenv("GEMINI_API_KEY"):
++            provider_name = "google"
++            model_name = "gemini-2.5-flash-lite"
++        else:
++            pass
++
++        return AICompletionConfig(
++            key=self.agent_config_key,
++            enabled=True,
++            model=ModelConfig(
++                name=model_name,
++                parameters={"temperature": 0.7, "max_tokens": 500}
++            ),
++            messages=[LDMessage(
++                role="system",
++                content="You are a helpful AI assistant. Provide clear, concise, and friendly responses."
++            )],
++            provider=ProviderConfig(name=provider_name)
++        )
++
++
+ class BaseAIProvider(ABC):
+     """Base class for AI providers"""
+ 
+@@ -163,52 +244,47 @@
+         """Get list of configured providers"""
+         return [name for name, provider in self.providers.items() if provider.api_key]
+ 
+-    def get_default_provider(self) -> tuple:
+-        """Get the default provider based on available API keys"""
+-        if os.getenv("ANTHROPIC_API_KEY"):
+-            return "anthropic", "claude-3-haiku-20240307"
+-        elif os.getenv("OPENAI_API_KEY"):
+-            return "openai", "chatgpt-4o-latest"
+-        elif os.getenv("GEMINI_API_KEY"):
+-            return "google", "gemini-2.5-flash-lite"
+-        else:
+-            raise ValueError("No AI provider API keys found")
+ 
++def create_user_context(user_id: str, attributes: Dict[str, Any] = None) -> Context:
++    """Create a LaunchDarkly context for a user"""
++    builder = Context.builder(user_id)
++    if attributes:
++        for key, value in attributes.items():
++            builder.set(key, value)
++    return builder.build()
+ 
++
+ def run_chatbot():
+     """Main chatbot loop"""
+     print("=" * 70)
+-    print("  Simple AI Chatbot")
++    print("  Simple AI Chatbot with LaunchDarkly Targeting")
+     print("=" * 70)
+     print("\nSupporting: Anthropic Claude, OpenAI GPT, Google Gemini")
+     print("Type 'exit' or 'quit' to end the conversation\n")
+ 
+-    # Initialize AI provider registry
++    # Initialize clients
+     try:
++        ld_ai_client = LaunchDarklyAIClient(
++            sdk_key=os.getenv("LD_SDK_KEY", ""),
++            agent_config_key=os.getenv("LAUNCHDARKLY_AGENT_CONFIG_KEY", "default-config")
++        )
+         ai_registry = AIProviderRegistry()
+-        available = ai_registry.get_available_providers()
+ 
+-        if not available:
+-            print("No AI provider API keys found. Please configure at least one provider.")
+-            return
+-
+-        # Get default provider
+-        provider, model_id = ai_registry.get_default_provider()
+-        print(f"✓ Using {provider} with model {model_id}")
+-        print(f"Available providers: {', '.join(available)}\n")
+-
++        available = ai_registry.get_available_providers()
++        print(f"✓ Clients initialized. Available providers: {', '.join(available)}")
+     except Exception as e:
+-        print(f"Failed to initialize AI providers: {e}")
++        print(f"Failed to initialize clients: {e}")
+         return
+ 
+-    # Default system prompt
+-    system_prompt = "You are a helpful AI assistant. Provide clear, concise, and friendly responses."
++    # Create user context
++    user_context = create_user_context(
++        user_id="demo-user-001",
++        attributes={"name": "Demo User", "environment": "development"}
++    )
+ 
+-    # Default parameters
+-    parameters = {
+-        "temperature": 0.7,
+-        "max_tokens": 500
+-    }
++    # Get initial config to show provider/model
++    config = ld_ai_client.get_ai_config(user_context)
++    print(f"✓ Using {config.provider.name} with model {config.model.name}\n")
+ 
+     conversation_history = []
+ 
+@@ -224,6 +300,22 @@
+             if not user_input:
+                 continue
+ 
++            # Fetch fresh config from LaunchDarkly for each message
++            config = ld_ai_client.get_ai_config(user_context)
++
++            # Extract configuration
++            provider = config.provider.name
++            model_id = config.model.name
++            system_prompt = config.messages[0].content if config.messages else "You are a helpful assistant."
++
++
++            # Get model parameters
++            model_params = config.model.parameters if hasattr(config.model, 'parameters') and config.model.parameters else {}
++            parameters = {
++                "temperature": model_params.get("temperature", 0.7),
++                "max_tokens": model_params.get("max_tokens", 500)
++            }
++
+             # Add user message to history
+             conversation_history.append({"role": "user", "content": user_input})
+ 
+@@ -258,8 +350,155 @@
+             elif "API key" in str(e).lower():
+                 print("\n💡 Tip: Check that your API key is correct and has the necessary permissions.")
+ 
++def run_chatbot_with_persona(persona: str = "business"):
++    """
++    Run chatbot with a specific persona context
+ 
++    Args:
++        persona: The persona to use (business, creative, or default)
++    """
++    print("=" * 70)
++    print(f"  AI Chatbot - Persona: {persona.upper()}")
++    print("=" * 70)
++    print("\nType 'exit' to quit, 'switch' to change persona\n")
++
++    # Initialize clients
++    try:
++        ld_ai_client = LaunchDarklyAIClient(
++            sdk_key=os.getenv("LD_SDK_KEY", ""),
++            agent_config_key=os.getenv("LAUNCHDARKLY_AGENT_CONFIG_KEY", "default-config")
++        )
++        ai_registry = AIProviderRegistry()
++
++        available = ai_registry.get_available_providers()
++        print(f"✓ Clients initialized. Available providers: {', '.join(available)}")
++    except Exception as e:
++        print(f"Failed to initialize clients: {e}")
++        return False
++
++    # Create user context with persona attribute
++    user_context = create_user_context(
++        user_id=f"{persona}-user-001",
++        attributes={
++            "persona": persona,
++            "name": f"{persona.title()} User"
++        }
++    )
++
++    # Conversation loop
++    conversation_history = []
++
++    while True:
++        try:
++            user_input = input("You: ").strip()
++
++            if user_input.lower() in ['exit', 'quit']:
++                print("\n👋 Goodbye!\n")
++                break
++
++            if user_input.lower() == 'switch':
++                print("\n🔄 Switching persona...\n")
++                return True
++
++            if not user_input:
++                continue
++
++            # Fetch fresh config from LaunchDarkly for each message
++            config = ld_ai_client.get_ai_config(user_context)
++
++            # Extract configuration
++            provider = config.provider.name
++            model_id = config.model.name
++            system_prompt = config.messages[0].content if config.messages else "You are a helpful assistant."
++
++
++            # Get model parameters
++            model_params = config.model.parameters if hasattr(config.model, 'parameters') and config.model.parameters else {}
++            parameters = {
++                "temperature": model_params.get("temperature", 0.7),
++                "max_tokens": model_params.get("max_tokens", 500)
++            }
++
++            # Add user message to history
++            conversation_history.append({"role": "user", "content": user_input})
++
++            # Send to AI provider
++            print("\nAssistant: ", end="", flush=True)
++
++            response = ai_registry.send_message(
++                provider=provider,
++                model_id=model_id,
++                messages=conversation_history,
++                system_prompt=system_prompt,
++                parameters=parameters
++            )
++
++            print(response + "\n")
++
++            # Add assistant response to history
++            conversation_history.append({"role": "assistant", "content": response})
++
++        except KeyboardInterrupt:
++            print("\n\n👋 Goodbye!\n")
++            break
++        except Exception as e:
++            print(f"\n❌ Error: {e}\n")
++
++    return False
++
++
++def main_with_personas():
++    """Main entry point with persona selection"""
++    print("\n" + "=" * 70)
++    print("  LaunchDarkly AI Config - Persona Demo")
++    print("=" * 70)
++
++    personas = {
++        "1": "business",
++        "2": "creative",
++        "3": None  # Default
++    }
++
++    while True:
++        print("\nSelect a persona:")
++        print("  1. Business (professional and concise)")
++        print("  2. Creative (imaginative and engaging)")
++        print("  3. Default (friendly and helpful)")
++        print("  q. Quit")
++
++        choice = input("\nYour choice (1-3, q): ").strip()
++
++        if choice.lower() == 'q':
++            print("\n👋 Goodbye!\n")
++            break
++
++        if choice not in personas:
++            print("❌ Invalid choice. Please select 1-3 or q.")
++            continue
++
++        persona = personas[choice]
++
++        # Run with selected persona or default
++        if persona:
++            should_switch = run_chatbot_with_persona(persona)
++            if not should_switch:
++                break
++            # If should_switch is True, loop continues to persona selection
++        else:
++            run_chatbot()  # Run default chatbot (no persona context)
++            break  # Default mode exits after session ends
++
+ if __name__ == "__main__":
++    import sys
++
++    # Check for LaunchDarkly configuration (optional - will use fallback if not provided)
++    sdk_key = os.getenv("LD_SDK_KEY")
++    config_key = os.getenv("LAUNCHDARKLY_AGENT_CONFIG_KEY", "default-config")
++
++    if not sdk_key or sdk_key == "your-launchdarkly-sdk-key":
++        print("No LaunchDarkly SDK key found - using fallback configuration")
++        print("To use LaunchDarkly features, add LD_SDK_KEY to your .env file")
++
+     # Check for at least one AI provider key
+     provider_keys = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"]
+     if not any(os.getenv(key) for key in provider_keys):
+@@ -268,5 +507,9 @@
+             print(f"  - {key}")
+         exit(1)
+ 
+-    # Run the chatbot
+-    run_chatbot()
+\ No newline at end of file
++    # Check if persona mode is requested
++    if len(sys.argv) > 1 and sys.argv[1] == "--personas":
++        main_with_personas()
++    else:
++        # Default behavior - run original chatbot
++        run_chatbot()
+\ No newline at end of file
